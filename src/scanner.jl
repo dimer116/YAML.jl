@@ -42,39 +42,39 @@ function show(io::IO, error::ScannerError)
 end
 
 
-function detect_encoding(input::IO)::Encoding
+function detect_encoding(input::IO)::Symbol
     pos = position(input)
-    start_bytes = Array{UInt8}(undef, 4)
+    start_bytes = fill(0x01, 4)
     bytes_read = readbytes!(input, start_bytes, 4)
     seek(input, pos)
 
-    start_bytes[bytes_read+1:end] .= 1  #fill blanks with non-special bytes
-    intro = UInt32(start_bytes[4]) << 24 +
-        UInt32(start_bytes[3]) << 16 +
-        UInt32(start_bytes[2]) << 8 +
+    start_bytes[bytes_read+1:end] .= 0x01  # fill blanks with non-special bytes
+    intro = UInt32(start_bytes[4]) << 24 |
+        UInt32(start_bytes[3]) << 16 |
+        UInt32(start_bytes[2]) << 8 |
         UInt32(start_bytes[1])
 
     # https://yaml.org/spec/1.2/spec.html#id2771184
     if intro & 0x00ffffff == 0xbfbbef  #utf-8 bom
-        enc"UTF-8"
+        :UTF8
     elseif intro == 0xfffe0000  #utf-32be BOM
-        enc"UTF-32BE"
+        throw(ArgumentError("YAML input must be UTF-8; UTF-32BE is not supported"))
     elseif intro == 0x0000feff  #utf-32le BOM
-        enc"UTF-32LE"
+        throw(ArgumentError("YAML input must be UTF-8; UTF-32LE is not supported"))
     elseif intro & 0xffff == 0xfffe  #utf-16be BOM
-        enc"UTF-16BE"
+        throw(ArgumentError("YAML input must be UTF-8; UTF-16BE is not supported"))
     elseif intro & 0xffff == 0xfeff  #utf-16le BOM
-        enc"UTF-16LE"
+        throw(ArgumentError("YAML input must be UTF-8; UTF-16LE is not supported"))
     elseif intro & 0x00ffffff == 0  #ascii char in utf-32be
-        enc"UTF-32BE"
+        throw(ArgumentError("YAML input must be UTF-8; UTF-32BE is not supported"))
     elseif intro & 0xffffff00 == 0  #ascii char in utf-32le
-        enc"UTF-32LE"
+        throw(ArgumentError("YAML input must be UTF-8; UTF-32LE is not supported"))
     elseif intro & 0x00ff == 0  #ascii char in utf-16be
-        enc"UTF-16BE"
+        throw(ArgumentError("YAML input must be UTF-8; UTF-16BE is not supported"))
     elseif intro & 0xff00 == 0  #ascii char in utf-16le
-        enc"UTF-16LE"
+        throw(ArgumentError("YAML input must be UTF-8; UTF-16LE is not supported"))
     else
-        enc"UTF-8"
+        :UTF8
     end
 end
 
@@ -83,7 +83,7 @@ end
 mutable struct TokenStream
     input::BufferedInput
 
-    encoding::Encoding
+    encoding::Symbol
 
     # All tokens read.
     done::Bool
@@ -133,8 +133,7 @@ mutable struct TokenStream
 
     function TokenStream(stream::IO)
         encoding = detect_encoding(stream)
-        decoded_stream = encoding == enc"UTF-8" ? stream : StringDecoder(stream, encoding)
-        tokstream = new(BufferedInput(decoded_stream),
+        tokstream = new(BufferedInput(stream),
                         encoding, false, Queue{Token}(),
                         1, 0, 1, 0, 0, -1,
                         Int[], true, Dict())

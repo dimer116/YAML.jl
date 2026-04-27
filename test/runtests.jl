@@ -4,7 +4,6 @@ module YAMLTests
 
 import YAML
 import Base.Filesystem
-using StringEncodings: encode, decode, @enc_str
 using Test
 
 const tests = [
@@ -47,7 +46,6 @@ const tests = [
     "version-colon",
     "multi-constructor",
     "utf-8-bom",
-    "utf-32-be",
     "empty_tag",
     "empty_list_elem",
     "empty_key",
@@ -116,14 +114,14 @@ end
 # line endings regardless of platform. If there are already mixed line
 # endings, it is not so important what this transformation does.
 function reverse_eol(s)
-    encoding = YAML.detect_encoding(IOBuffer(s))
-    s = decode(s, encoding)
+    YAML.detect_encoding(IOBuffer(s))
+    s = String(s)
     if occursin("\r\n", s)
         s = replace(s, "\r\n" => "\n")
     else
         s = replace(s, "\n" => "\r\n")
     end
-    encode(s, encoding)
+    Vector{UInt8}(codeunits(s))
 end
 
 const testdir = dirname(@__FILE__)
@@ -228,18 +226,30 @@ mktempdir() do tmpdir
     end
 end
 
-const encodings = [
-    enc"UTF-8", enc"UTF-16BE", enc"UTF-16LE", enc"UTF-32BE", enc"UTF-32LE"
-]
-@testset for encoding in encodings
-    data = encode("test", encoding)
-    @test YAML.detect_encoding(IOBuffer(data)) == encoding
+@testset "encoding" begin
+    data = Vector{UInt8}(codeunits("test"))
+    @test YAML.detect_encoding(IOBuffer(data)) == :UTF8
     @test YAML.load(IOBuffer(data)) == "test"
 
-    #with explicit BOM
-    data = encode("\uFEFFtest", encoding)
-    @test YAML.detect_encoding(IOBuffer(data)) == encoding
+    # with explicit UTF-8 BOM
+    data = UInt8[0xef, 0xbb, 0xbf]
+    append!(data, codeunits("test"))
+    @test YAML.detect_encoding(IOBuffer(data)) == :UTF8
     @test YAML.load(IOBuffer(data)) == "test"
+
+    for data in (
+        UInt8[0x00, 0x00, 0xfe, 0xff], # UTF-32BE BOM
+        UInt8[0xff, 0xfe, 0x00, 0x00], # UTF-32LE BOM
+        UInt8[0xfe, 0xff, 0x00, 0x74], # UTF-16BE BOM
+        UInt8[0xff, 0xfe, 0x74, 0x00], # UTF-16LE BOM
+        UInt8[0x00, 0x00, 0x00, 0x74], # ASCII in UTF-32BE
+        UInt8[0x74, 0x00, 0x00, 0x00], # ASCII in UTF-32LE
+        UInt8[0x00, 0x74, 0x00, 0x65], # ASCII in UTF-16BE
+        UInt8[0x74, 0x00, 0x65, 0x00], # ASCII in UTF-16LE
+    )
+        @test_throws ArgumentError YAML.detect_encoding(IOBuffer(data))
+        @test_throws ArgumentError YAML.load(IOBuffer(data))
+    end
 end
 
 @testset "multi_doc_bom" begin

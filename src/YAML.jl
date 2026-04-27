@@ -25,7 +25,6 @@ import Base: iterate
 using Base64: base64decode
 using Dates
 using Printf
-using StringEncodings
 
 # Singleton object used to indicate that a stream contains no document
 # content, i.e. whitespace and comments only.
